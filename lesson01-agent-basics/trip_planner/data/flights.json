@@ -1,0 +1,77 @@
+{
+  "_note": "假数据：航班号、时刻、价格都是编的，仅供课程演示。每天都有这些航班，实际价格 = base_price × 日期系数（周五到周日更贵）。",
+  "currency": "CNY",
+  "routes": [
+    {
+      "origin": "上海", "destination": "东京",
+      "flights": [
+        {"flight_no": "MU523", "airline": "东方航空", "from_airport": "PVG", "to_airport": "NRT", "depart": "08:30", "arrive": "12:25", "base_price": 2180, "stops": 0},
+        {"flight_no": "NH920", "airline": "全日空", "from_airport": "PVG", "to_airport": "HND", "depart": "13:10", "arrive": "16:50", "base_price": 2650, "stops": 0},
+        {"flight_no": "9C8515", "airline": "春秋航空", "from_airport": "PVG", "to_airport": "NRT", "depart": "06:45", "arrive": "10:35", "base_price": 1290, "stops": 0},
+        {"flight_no": "KE896", "airline": "大韩航空", "from_airport": "PVG", "to_airport": "NRT", "depart": "09:00", "arrive": "17:40", "base_price": 1580, "stops": 1}
+      ]
+    },
+    {
+      "origin": "东京", "destination": "上海",
+      "flights": [
+        {"flight_no": "MU524", "airline": "东方航空", "from_airport": "NRT", "to_airport": "PVG", "depart": "14:00", "arrive": "16:20", "base_price": 2080, "stops": 0},
+        {"flight_no": "NH919", "airline": "全日空", "from_airport": "HND", "to_airport": "PVG", "depart": "18:30", "arrive": "20:45", "base_price": 2550, "stops": 0},
+        {"flight_no": "9C8516", "airline": "春秋航空", "from_airport": "NRT", "to_airport": "PVG", "depart": "11:35", "arrive": "13:50", "base_price": 1190, "stops": 0}
+      ]
+    },
+    {
+      "origin": "北京", "destination": "东京",
+      "flights": [
+        {"flight_no": "CA925", "airline": "中国国际航空", "from_airport": "PEK", "to_airport": "NRT", "depart": "08:20", "arrive": "12:50", "base_price": 2460, "stops": 0},
+        {"flight_no": "JL20", "airline": "日本航空", "from_airport": "PEK", "to_airport": "HND", "depart": "14:40", "arrive": "19:10", "base_price": 2890, "stops": 0}
+      ]
+    },
+    {
+      "origin": "东京", "destination": "北京",
+      "flights": [
+        {"flight_no": "CA926", "airline": "中国国际航空", "from_airport": "NRT", "to_airport": "PEK", "depart": "14:15", "arrive": "17:30", "base_price": 2360, "stops": 0},
+        {"flight_no": "JL21", "airline": "日本航空", "from_airport": "HND", "to_airport": "PEK", "depart": "09:20", "arrive": "12:25", "base_price": 2790, "stops": 0}
+      ]
+    },
+    {
+      "origin": "上海", "destination": "大阪",
+      "flights": [
+        {"flight_no": "MU729", "airline": "东方航空", "from_airport": "PVG", "to_airport": "KIX", "depart": "09:15", "arrive": "12:20", "base_price": 1860, "stops": 0},
+        {"flight_no": "9C6219", "airline": "春秋航空", "from_airport": "PVG", "to_airport": "KIX", "depart": "07:10", "arrive": "10:15", "base_price": 1050, "stops": 0}
+      ]
+    },
+    {
+      "origin": "大阪", "destination": "上海",
+      "flights": [
+        {"flight_no": "MU730", "airline": "东方航空", "from_airport": "KIX", "to_airport": "PVG", "depart": "13:40", "arrive": "15:30", "base_price": 1790, "stops": 0},
+        {"flight_no": "9C6220", "airline": "春秋航空", "from_airport": "KIX", "to_airport": "PVG", "depart": "11:15", "arrive": "13:05", "base_price": 990, "stops": 0}
+      ]
+    },
+    {
+      "origin": "上海", "destination": "成都",
+      "flights": [
+        {"flight_no": "3U8962", "airline": "四川航空", "from_airport": "SHA", "to_airport": "TFU", "depart": "08:05", "arrive": "11:10", "base_price": 1120, "stops": 0},
+        {"flight_no": "MU5401", "airline": "东方航空", "from_airport": "PVG", "to_airport": "TFU", "depart": "15:30", "arrive": "18:45", "base_price": 980, "stops": 0}
+      ]
+    },
+    {
+      "origin": "成都", "destination": "上海",
+      "flights": [
+        {"flight_no": "3U8961", "airline": "四川航空", "from_airport": "TFU", "to_airport": "SHA", "depart": "17:20", "arrive": "20:05", "base_price": 1080, "stops": 0},
+        {"flight_no": "MU5402", "airline": "东方航空", "from_airport": "TFU", "to_airport": "PVG", "depart": "12:10", "arrive": "15:00", "base_price": 940, "stops": 0}
+      ]
+    },
+    {
+      "origin": "北京", "destination": "成都",
+      "flights": [
+        {"flight_no": "CA4101", "airline": "中国国际航空", "from_airport": "PEK", "to_airport": "TFU", "depart": "07:50", "arrive": "10:55", "base_price": 1210, "stops": 0}
+      ]
+    },
+    {
+      "origin": "成都", "destination": "北京",
+      "flights": [
+        {"flight_no": "CA4102", "airline": "中国国际航空", "from_airport": "TFU", "to_airport": "PEK", "depart": "16:40", "arrive": "19:35", "base_price": 1180, "stops": 0}
+      ]
+    }
+  ]
+}
