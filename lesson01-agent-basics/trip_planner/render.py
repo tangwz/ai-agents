@@ -14,6 +14,8 @@ def render_itinerary(itinerary: list[dict], guide: dict, constraints: list[dict]
     for day in itinerary:
         flag = f"  ⚠ {marks[day['day']]}" if day["day"] in marks else ""
         lines.append(f"第 {day['day']} 天（{day.get('date', '')}）{day['theme']}{flag}")
+        if not day["activities"]:
+            lines.append("  （不安排活动）")
         for a in day["activities"]:
             s = spots.get(a["spot_id"])
             name = s["name"] if s else f"未知景点 {a['spot_id']}"
@@ -23,12 +25,31 @@ def render_itinerary(itinerary: list[dict], guide: dict, constraints: list[dict]
     return "\n".join(lines)
 
 
+def _selected(state: dict) -> tuple[dict, dict, dict]:
+    sel = state["selection"]
+    return (_by_id(state["flight_options"]["outbound"], "flight_id", sel["outbound_flight_id"]),
+            _by_id(state["flight_options"]["return"], "flight_id", sel["return_flight_id"]),
+            _by_id(state["hotel_options"], "hotel_id", sel["hotel_id"]))
+
+
+def selection_total(state: dict) -> int:
+    outbound, back, hotel = _selected(state)
+    return outbound["price"] + back["price"] + hotel["total_price"]
+
+
+def budget_warning(state: dict) -> str:
+    """超预算时返回提醒，没超或没说预算返回空字符串。"""
+    budget = state["request"].get("budget_cny")
+    total = selection_total(state)
+    if not budget or total <= budget:
+        return ""
+    return f"超出预算 ¥{total - budget}：合计 ¥{total}，预算 ¥{budget}"
+
+
 def render_selection(state: dict) -> str:
     sel = state["selection"]
-    outbound = _by_id(state["flight_options"]["outbound"], "flight_id", sel["outbound_flight_id"])
-    back = _by_id(state["flight_options"]["return"], "flight_id", sel["return_flight_id"])
-    hotel = _by_id(state["hotel_options"], "hotel_id", sel["hotel_id"])
-    total = outbound["price"] + back["price"] + hotel["total_price"]
+    outbound, back, hotel = _selected(state)
+    warning = budget_warning(state)
     seat = state["request"]["preferences"]["seat"]
     seat_text = {"window": "，选靠窗", "aisle": "，选靠过道"}.get(seat, "")
     return (
@@ -38,7 +59,8 @@ def render_selection(state: dict) -> str:
         f"{back['depart']} → {back['arrive']}  ¥{back['price']}{seat_text}\n"
         f"酒店  {hotel['name']}（{hotel['stars']} 星，{hotel['area']}，评分 {hotel['rating']}）"
         f" {hotel['nights']} 晚 ¥{hotel['total_price']}\n"
-        f"合计  ¥{total}\n"
+        f"合计  ¥{selection_total(state)}\n"
+        + (f"⚠ {warning}\n" if warning else "") +
         f"理由  {sel['reason']}"
     )
 
@@ -62,7 +84,7 @@ def render_summary(state: dict) -> str:
         render_itinerary(state["itinerary"], state["guide"], state.get("constraints")),
     ]
     if state.get("violations"):
-        parts += ["【未解决的问题】", *state["violations"]]
+        parts += ["【未解决的问题】", *[v["text"] for v in state["violations"]]]
     if state.get("change_log"):
         parts += ["【修改记录】", *state["change_log"]]
     tips = state["guide"].get("tips", [])

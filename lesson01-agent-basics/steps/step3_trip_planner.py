@@ -4,7 +4,7 @@
   - 显式规划：解析需求 → 并行调研 → 选方案 → 下单 → 排行程 → 校验 → 人审阅
   - 人工介入（interrupt）：下单前确认；行程不满意时可以提变化；信息不够时 agent 反问
   - 状态保存（checkpoint）：存到 SQLite，Ctrl+C 退出后用同一个 --thread 接着跑
-  - 收敛：确定性校验 + 自动修复上限 + 约束只增不减 + 局部重排 + 追问上限
+  - 收敛：确定性校验 + 自动修复上限 + 约束只有用户能改 + 局部重排 + 追问上限
 
 运行：
     python steps/step3_trip_planner.py                       # 交互式，用默认需求
@@ -13,6 +13,7 @@
     python steps/step3_trip_planner.py --thread trip-xxx     # 接着跑之前中断的行程
     python steps/step3_trip_planner.py --thread trip-xxx --history   # 看这个行程存了哪些 checkpoint
     python steps/step3_trip_planner.py --mermaid             # 打印图结构
+    加 --offline 不需要 API Key（回答是预设的，只认识演示里的那几句话）
 """
 
 from __future__ import annotations
@@ -26,11 +27,12 @@ from pathlib import Path
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
+from demo import demo_date, pick_model
 from trip_planner import build_trip_planner
 
 CHECKPOINT_DB = Path(__file__).resolve().parent.parent / ".checkpoints" / "trips.sqlite"
 
-DEFAULT_REQUEST = "我叫小李，2027-01-15 从上海去东京玩 3 天，飞机要靠窗，酒店四星以上，喜欢历史和美食。"
+DEFAULT_REQUEST = f"我叫小李，{demo_date()} 从上海去东京玩 3 天，飞机要靠窗，酒店四星以上，喜欢历史和美食。"
 
 # --demo-rain 的自动输入：按 interrupt 类型依次取
 DEMO_RAIN_ANSWERS = {
@@ -39,7 +41,20 @@ DEMO_RAIN_ANSWERS = {
     "question": ["第二天全换成室内的吧，其他天别动"],
 }
 
+NO = {"n", "no", "取消", "不"}
 YES = {"y", "yes", "ok", "好", "好的", "可以", "确认", "行", "没问题"}
+
+
+def _read_answer(kind: str) -> str:
+    """直接按回车不算回答：下单和定稿都要人明确说出来，不能靠误触。"""
+    while True:
+        answer = input("> ").strip()
+        if not answer:
+            print("（没有收到回答。确认请输入 y，或者直接说想怎么改）")
+        elif kind == "review_itinerary" and answer.lower() in NO:
+            print("（想改哪里？直接说，比如\"第二天轻松一点\"）")
+        else:
+            return answer
 
 
 def ask_human(payload: dict, scripted: dict | None) -> dict:
@@ -54,14 +69,14 @@ def ask_human(payload: dict, scripted: dict | None) -> dict:
         print(f"> {answer}    ← 演示脚本自动输入")
         time.sleep(0.5)
     else:
-        answer = input("> ").strip()
+        answer = _read_answer(kind)
     print("─" * 60)
 
     if kind == "question":
         return {"answer": answer}
     if answer.lower() in YES:
         return {"approved": True}
-    if kind == "confirm_booking" and answer.lower() in {"n", "no", "取消"}:
+    if kind == "confirm_booking" and answer.lower() in NO:
         return {"approved": False, "feedback": ""}
     return {"approved": False, "feedback": answer}
 
@@ -92,6 +107,7 @@ def main() -> None:
     parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST, help="旅行需求（自然语言）")
     parser.add_argument("--thread", help="行程 ID；同一个 ID 可以断点续跑。不传就新建一个")
     parser.add_argument("--demo-rain", action="store_true", help="自动演示：中途说第二天下雨")
+    parser.add_argument("--offline", action="store_true", help="离线演示，不需要 API Key")
     parser.add_argument("--history", action="store_true", help="列出这个 thread 的 checkpoint")
     parser.add_argument("--mermaid", action="store_true", help="打印图结构（mermaid）")
     args = parser.parse_args()
@@ -103,7 +119,8 @@ def main() -> None:
     CHECKPOINT_DB.parent.mkdir(exist_ok=True)
     # check_same_thread=False：三个调研节点并行跑在不同线程里，都要写 checkpoint
     saver = SqliteSaver(sqlite3.connect(CHECKPOINT_DB, check_same_thread=False))
-    app = build_trip_planner(checkpointer=saver)
+    # 只看历史不需要模型，没配 Key 也能用
+    app = build_trip_planner(object() if args.history else pick_model(args.offline), checkpointer=saver)
 
     thread = args.thread or f"trip-{time.strftime('%m%d-%H%M%S')}"
     config = {"configurable": {"thread_id": thread}}
@@ -114,6 +131,7 @@ def main() -> None:
             print(f"{i:>3}  step={s.metadata.get('step'):>3}  下一步={list(s.next) or '结束'}")
         return
 
+    resume_cmd = f"python steps/step3_trip_planner.py --thread {thread}" + (" --offline" if args.offline else "")
     print(f"行程 ID：{thread}   （随时 Ctrl+C，之后用 --thread {thread} 接着跑）\n")
     scripted = {k: list(v) for k, v in DEMO_RAIN_ANSWERS.items()} if args.demo_rain else None
 
@@ -127,15 +145,23 @@ def main() -> None:
         print("这个行程已经结束了：\n\n" + (snapshot.values.get("summary") or snapshot.values.get("status", "")))
         return
     else:
-        print(f"需求：{args.request}\n")
-        first = {"user_input": args.request}
+        request = DEFAULT_REQUEST if args.offline else args.request
+        if request != args.request:
+            print("（离线演示只支持默认需求，你输入的需求这次不会用到）")
+        print(f"需求：{request}\n")
+        first = {"user_input": request}
 
     try:
         run(app, config, first, scripted)
     except (KeyboardInterrupt, EOFError):
         print(f"\n\n已暂停。状态都在 checkpoint 里，运行这个命令继续：\n"
-              f"  python steps/step3_trip_planner.py --thread {thread}")
+              f"  {resume_cmd}")
         sys.exit(130)
+    except Exception as e:  # 断网、超时、Key 失效……前面走过的步骤都存着，修好了接着跑
+        print(f"\n\n出错了：{type(e).__name__}: {e}\n"
+              f"已完成的步骤都在 checkpoint 里，解决后从断点继续：\n"
+              f"  {resume_cmd}")
+        sys.exit(1)
 
 
 if __name__ == "__main__":

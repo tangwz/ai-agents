@@ -7,19 +7,22 @@
 |---|---|
 | `trip_planner/state.py` | 结构化输出的 Pydantic 模型 + 图的状态 `TripState` |
 | `trip_planner/prompts.py` | 所有 LLM 节点的提示词 |
-| `trip_planner/nodes.py` | 14 个节点 + 确定性校验器 `check_itinerary()` + 收敛参数 |
+| `trip_planner/nodes.py` | 14 个节点 + 收敛参数 |
+| `trip_planner/checks.py` | 确定性校验器 `check_itinerary()` + 按航班算每天可用时段 |
 | `trip_planner/graph.py` | 把节点连成图，`build_trip_planner()` |
 | `trip_planner/render.py` | 把状态渲染成给人看的文字 |
 | `trip_planner/mock_api.py` | 假接口（和前两步共用） |
 
-## 1. 为什么不用一个大 ReAct 循环（2 分钟）
+**课上只精讲三处**：下单前确认（第 5 节）、校验和自动修复（第 6 节）、下雨重排（第 7 节）。第 3、4 节和其它节点留作课后阅读。
 
-第 1、2 步的 agent 让模型自己决定所有事。订机票酒店这种任务这样做有三个问题：
-- **下单不可控**：模型想调 `book_flight` 就调了，没有人确认；
+## 1. 为什么不用一个大 ReAct 循环
+
+第 2.5 步拦住了下单，但流程还是模型说了算：
 - **流程不可控**：先查还是先订、排完行程要不要给人看，全靠 prompt 约束；
-- **改不动**：用户说"第二天下雨了"，模型很容易把整个行程推翻重来，甚至重新订票。
+- **改不动**：用户说"第二天下雨了"，模型很容易把整个行程推翻重来，甚至重新订票；
+- **对不对没人查**：12:25 才落地，上午却排了景点，模型自己不一定发现。
 
-所以第 3 步换个思路：**流程用图写死，只在需要判断的地方用模型**。
+所以第 3 步换个思路：**流程用图写死，只在需要判断的地方用模型，结果用代码检查**。
 
 ## 2. 架构
 
@@ -38,7 +41,7 @@ flowchart TD
     V -- 有问题且没超上限 --> R[revise_itinerary<br/>LLM 局部重排]
     R --> V
     V -- 通过/超上限 --> RV{{review ⏸<br/>人审阅}}
-    RV -- 确认 --> FIN[finalize]
+    RV -- 明确确认 --> FIN[finalize]
     RV -- 提意见 --> I[interpret_feedback<br/>LLM 理解反馈]
     I -- 信息不够 --> A{{ask_user ⏸<br/>反问}}
     A --> I
@@ -54,15 +57,15 @@ flowchart TD
 - **确定性节点**（不用判断）：调研、下单、校验、收尾。参数已经确定，直接调 `mock_api`，不再让模型"决定"一次。
 - **人工节点**（⏸）：下单前确认、审阅行程、反问。用 `interrupt()`。
 
-## 3. 状态设计（`state.py`）
+## 3. 状态设计（`state.py`，课后阅读）
 
-几条原则，值得花一分钟讲：
+几条原则：
 - **状态里只放 dict / list / str**。Pydantic 只用来约束模型输出，存进状态前 `.model_dump()`。这样存到 SQLite、换进程恢复都没有序列化问题。
 - **日期由代码算**（`trip_dates()`），模型只负责"排什么"。模型算日期容易错。
 - **`log` 字段带 `operator.add`**：三个调研节点并行写同一个字段，需要合并规则，否则会冲突。
 - **`request` 可以直接传进来**：传了就跳过 LLM 解析。第二节课的个人 agent 会从记忆里组装好需求直接传。
 
-## 4. 并行调研：扇出与汇合
+## 4. 并行调研：扇出与汇合（课后阅读）
 
 ```python
 for r in ["research_flights", "research_hotels", "research_guide"]:
@@ -70,11 +73,11 @@ for r in ["research_flights", "research_hotels", "research_guide"]:
 g.add_edge(["research_flights", "research_hotels", "research_guide"], "select_options")  # 汇合：都完成才往下
 ```
 
-这里就是"多 Agent"最朴素的形态：三个专职角色并行干活，结果汇总给一个决策者。真接口下它们可以各自是一个 ReAct 子 agent，结构不变。
+**这不是多 Agent**：三个节点都是普通函数，里面没有模型。和多 Agent 相同的只有"分头干活再汇总"的结构。参数已经确定的查询用函数就够了，更快也更稳；哪个调研真的需要自己判断查什么（比如翻很多网页写攻略），再把那个节点换成一个会调工具的 agent，图的连法不变。
 
-## 5. 人工介入：interrupt（核心）
+## 5. 精讲一：下单前确认
 
-`confirm_booking` 节点：
+和第 2.5 步是同一招，只是位置固定在流程里。`confirm_booking` 节点：
 
 ```python
 answer = interrupt({"type": "confirm_booking", "text": "准备下单……确认吗？"})
@@ -93,48 +96,67 @@ app.invoke(Command(resume={"approved": True}), config)   # 同一个 thread_id
 
 interrupt 的 payload 只放"要给人看的文字 + 类型"，resume 的值是结构化的 `{"approved": ..., "feedback": ...}`。这样 CLI、网页、第二节课的聊天界面都能复用同一张图。
 
-## 6. 规划与收敛（核心）
+**两个细节**：
+- 确认时会显示合计金额，超出预算会标出来。金额由代码算：提示词里要求了"控制在预算内"，但有没有做到，得算一遍才知道。
+- 直接按回车不算同意，CLI 会再问一次；图里也一样，审阅时没有明确 `approved` 又没写意见，就停在原地继续等。"没说话"不能当成"同意"。
 
-"收敛"指的是：每一轮改动都让行程更接近"可以交付"，不会越改越乱、也不会无限循环。代码里有五个手段：
+## 6. 精讲二：校验和自动修复
+
+"收敛"指的是：每一轮改动都让行程更接近"可以交付"，不会越改越乱，也不会无限循环。
+
+关键区分：**提示词是请求，代码才是保证。** 下面每一条，提示词里也都写了，但真正起作用的是代码：
 
 | 手段 | 在哪 | 防的是什么 |
 |---|---|---|
-| **确定性校验器** | `check_itinerary()` | 不让模型自己判断"我改好了没"。用代码查：天数对不对、景点是不是编的、有没有重复、雨天有没有排户外 |
-| **自动修复有上限** | `MAX_AUTO_REPAIRS = 2`，`_after_verify()` | 校验不过就自动改，但最多 2 次；还不行就带着问题交给人，而不是一直循环 |
-| **约束只增不减** | `interpret_feedback` 里合并 `constraints` | "第 2 天下雨 → 只排室内"一旦加上，之后每一版都要满足，后面的修改不会把它改回去 |
-| **局部重排** | `revise_itinerary` 只替换返回的那几天 | 只动受影响的天，其它天和已经下的单原样保留。用户已经认可的部分不会被推翻 |
-| **追问有上限** | `MAX_QUESTIONS = 2` | 问两次还不清楚就按最合理的理解去改，不没完没了地问 |
+| **确定性校验器** | `check_itinerary()` | 不让模型自己判断"我改好了没"。用代码查：天数、编造的景点、重复、雨天排户外、落地前或去机场时还排活动 |
+| **自动修复有上限** | `MAX_AUTO_REPAIRS = 2`，`_after_verify()` | 校验不过就自动改，最多 2 次；还不行就带着问题交给人 |
+| **只改允许改的天** | `revise_itinerary` 里的 `editable` | 模型多返回的天直接丢掉，用户认可过的部分不会被推翻，已经下的单也不动 |
+| **约束只有用户能改** | `interpret_feedback` | "第 2 天只排室内"加上之后，每一版都要满足。模型不能为了通过校验悄悄丢掉它；用户说"放晴了"才能撤销 |
+| **追问有上限** | `MAX_QUESTIONS = 2` | 问两次还不清楚就按最合理的理解去改 |
 
 再加上 `MAX_SELECTION_ROUNDS = 3`（换机票酒店方案的轮数）。
 
-## 7. 现场演示："第二天下雨了"（7 分钟）
+**可用时段怎么算**（`usable_slots()`）：落地后留 2 小时，起飞前留 3 小时，剩下不到 2 小时的时段不排。提示词和校验器用同一个函数，不会出现"告诉模型一套、检查另一套"。
 
-```bash
-python steps/step3_trip_planner.py --demo-rain
+**现场看**：离线演示里，初版故意把浅草寺排在第 1 天上午，而航班 12:25 才落地。终端会显示：
+
+```
+[verify_itinerary] 校验：第 1 天上午去不了浅草寺 + 仲见世商店街（去程 NRT 12:25 落地），可用时段：下午、晚上
+[revise_itinerary] 第 2 版：浅草寺挪到落地之后的下午
+[verify_itinerary] 校验：通过
 ```
 
-`--demo-rain` 会自动输入（方便讲的时候不用打字）：确认下单 → 审阅时说"第二天下雨了" → agent 反问时回答"第二天全换成室内的吧，其他天别动" → 确认。
+真模型可能一次就排对，那就看不到这一段；想稳定演示就用 `--offline`。
+
+## 7. 精讲三："第二天下雨了"
+
+```bash
+python steps/step3_trip_planner.py --demo-rain              # 真模型
+python steps/step3_trip_planner.py --demo-rain --offline    # 不需要 API Key，每次输出都一样
+```
+
+`--demo-rain` 会自动输入：确认下单 → 审阅时说"第二天下雨了" → 被反问时回答"第二天全换成室内的吧，其他天别动" → 确认。
 
 讲解顺序：
-1. **并行调研**：三行 `[research_*]` 日志顺序不固定——它们是并行的。
-2. **第一个 ⏸**：下单前停下来。此时还没调过任何 `book_*`。
-3. **校验通过 → 第二个 ⏸**：给人看第 1 版行程。
-4. **"第二天下雨了"**：`interpret_feedback` 判断信息不够（全换室内？还是和第 3 天对调？），**反问**——第三个 ⏸。同时加了硬约束 `第 2 天 indoor_only`。
-5. **回答后局部重排**：只改第 2 天。如果模型改得不彻底（比如留了个户外景点），`verify_itinerary` 会拦住，自动再修一次——这就是收敛循环。
-6. **最终总结**：订单号和第 1 版时完全一样（没有重新下单），修改记录列出每一版改了什么。
+1. **"第二天下雨了"**：`interpret_feedback` 判断信息不够（全换室内，还是放慢节奏？），**反问**，图又停下来。同时加了硬约束：第 2 天只去室内。
+2. **回答后局部重排**：日志里写着"只改第 2 天"。离线演示里模型还想顺手改第 3 天，被代码忽略了。
+3. **改得不彻底**：第一次留了个户外的上野公园，`verify_itinerary` 拦住，自动再修一次。
+4. **最终总结**：订单号和一开始完全一样（没有重新下单），修改记录列出每一版改了什么。
+
+真模型不一定反问，也不一定犯这些错，流程都能走通，只是看到的步骤会少几步。
 
 **再演示断点续跑**（强烈建议）：
 
 ```bash
 python steps/step3_trip_planner.py --thread rain-demo
-# 在审阅行程的 ⏸ 处按 Ctrl+C 退出
+# 在审阅行程的 ⏸ 处按 Ctrl+C 退出，再运行同一条命令：
 python steps/step3_trip_planner.py --thread rain-demo
 # "发现这个行程停在等你回答的地方，从断点继续"，前面的调研、下单都不会重跑
 python steps/step3_trip_planner.py --thread rain-demo --history
 # 看这个 thread 存下来的每一个 checkpoint
 ```
 
-状态存在 `.checkpoints/trips.sqlite`。
+有时间的话，续跑之后再说一句"第二天放晴了"：约束被撤销，第 2 天换回户外。断网、超时也一样，出错后用同一个 `--thread` 接着跑就行。状态存在 `.checkpoints/trips.sqlite`。
 
 ## 8. 换成真接口（一句话 + 指一下代码）
 
@@ -153,8 +175,12 @@ python steps/step3_trip_planner.py --thread rain-demo --history
 - **后台任务盯降价**：直接调 `mock_api.search_flights()` 轮询价格；发现降价时可以用 `graph.update_state()` 往暂停中的行程里写一条消息。
 - **模型**：`llm_provider` 和同一套环境变量，不用改。
 
+## 练习 3（课后）
+
+`exercises/ex3_day_load.py`：给校验器加一条"一天别排太满"。写完运行 `python exercises/ex3_day_load.py` 自动验收，再按文件里的说明接进真的图。
+
 ## 常见问题
 
-- **这还算 agent 吗？流程都写死了。** 算，这是"规划 + 执行"型 agent：流程骨架固定，每个节点里的判断交给模型。真实产品里大部分 agent 是这种形态，完全自由的 ReAct 只适合低风险、短流程的任务。
-- **模型不支持结构化输出怎么办？** `llm_provider.structured()` 对 OpenAI 格式统一走 function calling，DeepSeek 等兼容服务一般都支持。如果某个模型连 function calling 都不支持，这个课程的代码都跑不了，换模型。
+- **这还算 agent 吗？流程都写死了。** 算，这是"规划 + 执行"型 agent：流程骨架固定，节点里的判断交给模型。怎么选看任务：步骤清楚、出错代价高（要花钱、不好撤销）的，流程固定更稳；步骤事先说不清、出错代价低的，用第 1 步那种自由循环更灵活。
+- **模型不支持结构化输出怎么办？** `llm_provider.structured()` 对 OpenAI 格式走 function calling，对 Claude 走官方的 structured outputs，原因写在函数注释里。DeepSeek 默认开思考，要设 `LLM_REASONING_EFFORT=none` 才能用。偶尔一次没按格式回答会自动重试一次；完全不支持 function calling 的模型跑不了这套代码，换模型。
 - **为什么 review 之后不直接让模型改，要先 interpret_feedback？** 拆开之后，"要不要问""要加什么约束""改哪几天"都变成结构化字段，路由和校验能用代码做。混在一起就又回到了"全靠模型自觉"。

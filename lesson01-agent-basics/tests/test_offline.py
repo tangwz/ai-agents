@@ -1,4 +1,4 @@
-"""离线测试：用剧本化的假模型把三段代码完整跑一遍，不需要 API Key。
+"""离线测试：用剧本化的假模型把每一步完整跑一遍，不需要 API Key。
 
     pytest -q
 """
@@ -17,7 +17,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from trip_planner import build_trip_planner, mock_api
-from trip_planner.nodes import check_itinerary
+from trip_planner.checks import check_itinerary
 from trip_planner.state import (Constraint, DayPlan, FeedbackDecision, Itinerary, Revision,
                                 Selection, TripRequest)
 
@@ -111,8 +111,9 @@ def _request():
                        preferences={"seat": "window", "min_hotel_stars": 4, "interests": ["历史", "美食"]})
 
 
-def _day(n, theme, *spots):
+def _day(n, theme, *spots, first="上午"):
     slots = ["上午", "下午", "晚上"]
+    slots = slots[slots.index(first):]
     return DayPlan(day=n, theme=theme, activities=[{"slot": slots[i], "spot_id": s} for i, s in enumerate(spots)])
 
 
@@ -122,7 +123,7 @@ def _rain_script():
         "Selection": [Selection(outbound_flight_id="MU523-2027-01-15", return_flight_id="NH919-2027-01-17",
                                 hotel_id="TYO-SHJ-01", reason="早到晚走，四星评分高")],
         "Itinerary": [Itinerary(days=[
-            _day(1, "浅草", "tyo-sensoji", "tyo-skytree"),
+            _day(1, "浅草", "tyo-sensoji", "tyo-skytree", first="下午"),  # 12:25 落地
             _day(2, "原宿涩谷", "tyo-meiji", "tyo-shibuya"),
             _day(3, "筑地", "tyo-tsukiji"),
         ])],
@@ -218,7 +219,7 @@ def test_check_itinerary_catches_hallucinated_and_outdoor_spots():
         {"day": 2, "activities": [{"slot": "上午", "spot_id": "tyo-meiji"}]},
     ]
     problems = check_itinerary(itin, guide, [{"day": 2, "rule": "indoor_only", "reason": "下雨"}], days=2)
-    assert any("编造" in p for p in problems) and any("明治神宫" in p for p in problems)
+    assert any("编造" in p["text"] for p in problems) and any("明治神宫" in p["text"] for p in problems)
 
 
 def test_graph_draws_without_model():
@@ -230,7 +231,8 @@ def test_graph_draws_without_model():
 
 @pytest.fixture
 def clean_env(monkeypatch):
-    for k in ["LLM_PROVIDER", "LLM_MODEL", "LLM_API_KEY", "LLM_BASE_URL", "LLM_TEMPERATURE"]:
+    for k in ["LLM_PROVIDER", "LLM_MODEL", "LLM_API_KEY", "LLM_BASE_URL", "LLM_TEMPERATURE",
+              "LLM_REASONING_EFFORT"]:
         monkeypatch.delenv(k, raising=False)
     return monkeypatch
 
@@ -239,23 +241,37 @@ def test_provider_openai_compatible_with_base_url(clean_env):
     from llm_provider import get_chat_model, structured
 
     clean_env.setenv("LLM_PROVIDER", "openai")
-    clean_env.setenv("LLM_MODEL", "deepseek-chat")
+    clean_env.setenv("LLM_MODEL", "deepseek-flash")
+    clean_env.setenv("LLM_REASONING_EFFORT", "none")
     clean_env.setenv("LLM_API_KEY", "sk-test")
     clean_env.setenv("LLM_BASE_URL", "https://api.deepseek.com")
     llm = get_chat_model()
     assert type(llm).__name__ == "ChatOpenAI"
-    assert llm.model_name == "deepseek-chat" and llm.openai_api_base == "https://api.deepseek.com"
+    assert llm.model_name == "deepseek-flash" and llm.reasoning_effort == "none" and llm.openai_api_base == "https://api.deepseek.com"
     structured(llm, Selection)  # 走 function_calling，不报错即可
 
 
+def test_blank_base_url_means_official_address(clean_env):
+    """LLM_BASE_URL 留空时，不能被系统里的 *_BASE_URL 悄悄带到别的地址。"""
+    from llm_provider import LLMConfig, get_chat_model
+
+    clean_env.setenv("OPENAI_BASE_URL", "https://elsewhere.invalid/v1")
+    clean_env.setenv("ANTHROPIC_BASE_URL", "https://elsewhere.invalid")
+    assert "api.openai.com" in str(get_chat_model(LLMConfig("openai", "m", "k")).root_client.base_url)
+    assert "api.anthropic.com" in str(get_chat_model(LLMConfig("anthropic", "m", "k"))._client.base_url)
+
+
 def test_provider_anthropic(clean_env):
-    from llm_provider import get_chat_model
+    from llm_provider import get_chat_model, structured
 
     clean_env.setenv("LLM_PROVIDER", "anthropic")
-    clean_env.setenv("LLM_MODEL", "claude-sonnet-5-5")
+    clean_env.setenv("LLM_MODEL", "claude-sonnet-5-6")
     clean_env.setenv("LLM_API_KEY", "sk-ant-test")
     llm = get_chat_model()
-    assert type(llm).__name__ == "ChatAnthropic" and llm.model == "claude-sonnet-5-5"
+    assert type(llm).__name__ == "ChatAnthropic" and llm.model == "claude-sonnet-5-6"
+    # Claude 5.6 不接受"强制调用工具"，结构化输出不能带 tool_choice
+    sent = structured(llm, Selection).first.kwargs
+    assert "tool_choice" not in sent and sent["output_config"]["format"]["type"] == "json_schema"
 
 
 def test_provider_errors_are_readable(clean_env):

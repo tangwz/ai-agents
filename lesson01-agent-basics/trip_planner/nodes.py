@@ -19,7 +19,8 @@ from langgraph.types import interrupt
 from llm_provider import structured
 
 from . import mock_api, prompts
-from .render import render_itinerary, render_selection, render_summary, spot_index
+from .checks import breaks_constraint, check_itinerary, usable_slots
+from .render import budget_warning, render_itinerary, render_selection, render_summary
 from .state import FeedbackDecision, Itinerary, Revision, Selection, TripRequest, TripState
 
 # ---- 收敛参数 ----
@@ -33,34 +34,6 @@ def trip_dates(request: dict) -> list[str]:
     return [(start + timedelta(days=i)).isoformat() for i in range(request["days"])]
 
 
-def check_itinerary(itinerary: list[dict], guide: dict, constraints: list[dict], days: int) -> list[str]:
-    """确定性校验器：不靠模型自评，用代码检查硬约束。返回问题列表，空列表 = 通过。"""
-    spots = spot_index(guide)
-    problems = []
-    if [d["day"] for d in itinerary] != list(range(1, days + 1)):
-        problems.append(f"行程天数不对：应为第 1~{days} 天，实际是 {[d['day'] for d in itinerary]}")
-    seen: dict[str, int] = {}
-    for d in itinerary:
-        if not d["activities"]:
-            problems.append(f"第 {d['day']} 天没有安排任何活动")
-        for a in d["activities"]:
-            sid = a["spot_id"]
-            if sid not in spots:
-                problems.append(f"第 {d['day']} 天的 {sid} 不在攻略里（模型编造的景点）")
-                continue
-            if sid in seen:
-                problems.append(f"{spots[sid]['name']} 在第 {seen[sid]} 天和第 {d['day']} 天重复安排")
-            seen[sid] = d["day"]
-    by_day = {d["day"]: d for d in itinerary}
-    for c in constraints:
-        if c["rule"] == "indoor_only" and c["day"] in by_day:
-            outdoor = [spots[a["spot_id"]]["name"] for a in by_day[c["day"]]["activities"]
-                       if a["spot_id"] in spots and not spots[a["spot_id"]]["indoor"]]
-            if outdoor:
-                problems.append(f"第 {c['day']} 天要求只去室内（{c['reason']}），但安排了户外：{'、'.join(outdoor)}")
-    return problems
-
-
 def _j(data) -> str:
     return json.dumps(data, ensure_ascii=False)
 
@@ -71,8 +44,16 @@ class TripPlannerNodes:
         self.today = today or date.today()
 
     def _ask_llm(self, schema, prompt: str):
-        out = structured(self.llm, schema).invoke(prompt)
-        return out if isinstance(out, schema) else schema.model_validate(out)
+        """要结构化输出。模型偶尔会不按格式回答，重试一次；还不行就报一个看得懂的错。"""
+        error: object = "模型没有返回结构化结果"
+        for _ in range(2):
+            try:
+                out = structured(self.llm, schema).invoke(prompt)
+                if out is not None:
+                    return out if isinstance(out, schema) else schema.model_validate(out)
+            except ValueError as e:  # 格式不对（Pydantic 校验、输出解析）；网络错误不在这里吞掉
+                error = e
+        raise RuntimeError(f"模型两次都没按 {schema.__name__} 的格式回答：{error}")
 
     # ============================================================ 1. 理解需求
 
@@ -157,11 +138,14 @@ class TripPlannerNodes:
         if sel.hotel_id not in {h["hotel_id"] for h in hotels}:
             sel.hotel_id = hotels[0]["hotel_id"]
             fixes.append("酒店")
+        # 预算也由代码算：提示词里要求了"控制在预算内"，但模型做没做到，得算一遍才知道
+        over = budget_warning({**state, "selection": sel.model_dump()})
         return {
             "selection": sel.model_dump(),
             "selection_rounds": state.get("selection_rounds", 0) + 1,
             "log": [f"选定 {sel.outbound_flight_id} / {sel.return_flight_id} / {sel.hotel_id}"
-                    + (f"（{'、'.join(fixes)} ID 无效，已换成默认）" if fixes else "")],
+                    + (f"（{'、'.join(fixes)} ID 无效，已换成默认）" if fixes else "")
+                    + (f"（{over}）" if over else "")],
         }
 
     def confirm_booking(self, state: TripState) -> dict:
@@ -205,6 +189,15 @@ class TripPlannerNodes:
         return [{**by_day.get(i + 1, {"day": i + 1, "theme": "待安排", "activities": []}), "date": dt}
                 for i, dt in enumerate(dates)]
 
+    @staticmethod
+    def _schedule_text(state: TripState) -> str:
+        """航班时间 + 每天可用时段。初排和重排都要给模型看，否则重排时会忘了几点落地。"""
+        bk = state["bookings"]
+        slots = usable_slots(bk, state["request"]["days"])
+        return (f"去程 {bk['outbound']['date']} {bk['outbound']['arrive']} 到达；"
+                f"返程 {bk['return']['date']} {bk['return']['depart']} 起飞\n"
+                + "\n".join(f"- 第 {d} 天可用时段：{'、'.join(s) or '无（当天不排活动）'}" for d, s in slots.items()))
+
     def _spots_text(self, guide: dict) -> str:
         return "\n".join(
             f"- {s['spot_id']}：{s['name']}（{s['area']}，{'室内' if s['indoor'] else '户外'}，约 {s['hours']} 小时）"
@@ -214,8 +207,7 @@ class TripPlannerNodes:
         req, bk = state["request"], state["bookings"]
         itin = self._ask_llm(Itinerary, prompts.DRAFT_ITINERARY.format(
             days=req["days"], city=req["destination"],
-            outbound_arrive=f"{bk['outbound']['date']} {bk['outbound']['arrive']}",
-            return_depart=f"{bk['return']['date']} {bk['return']['depart']}",
+            schedule=self._schedule_text(state),
             hotel_area=bk["hotel"]["area"],
             interests="、".join(req["preferences"]["interests"]) or "不限",
             spots=self._spots_text(state["guide"]),
@@ -226,28 +218,35 @@ class TripPlannerNodes:
 
     def verify_itinerary(self, state: TripState) -> dict:
         problems = check_itinerary(state["itinerary"], state["guide"], state.get("constraints", []),
-                                   state["request"]["days"])
+                                   state["request"]["days"], state["bookings"])
         return {"violations": problems,
-                "log": [f"校验：{'通过' if not problems else '；'.join(problems)}"]}
+                "log": [f"校验：{'通过' if not problems else '；'.join(p['text'] for p in problems)}"]}
 
     def revise_itinerary(self, state: TripState) -> dict:
         decision = state.get("decision") or {}
         violations = state.get("violations", [])
+        # 这次允许改哪几天：用户提了意见就按意见的范围；自动修初版时，只改出问题的那几天
+        editable = (set(decision.get("days_to_change") or [])
+                    or {day for v in violations for day in v["days"]}
+                    or {d["day"] for d in state["itinerary"]})
         rev = self._ask_llm(Revision, prompts.REVISE_ITINERARY.format(
             itinerary=_j(state["itinerary"]),
             change_request=decision.get("change_request") or "无（只修复下面的校验问题）",
-            days_to_change=decision.get("days_to_change") or "按需",
+            days_to_change="、".join(f"第 {d} 天" for d in sorted(editable)),
+            schedule=self._schedule_text(state),
             constraints=_j(state.get("constraints")) if state.get("constraints") else "无",
-            violations="；".join(violations) or "无",
+            violations="；".join(v["text"] for v in violations) or "无",
             spots=self._spots_text(state["guide"]),
         ))
-        # 局部重排：只替换模型返回的那几天，其余天、以及已经下的单都不动
+        # 局部重排由代码保证：模型多返回的天直接丢掉。提示词只是"请求"，这里才是"保证"
         merged = {d["day"]: d for d in state["itinerary"]}
-        changed = []
+        changed, ignored = [], []
         for d in rev.updated_days:
-            if d.day in merged:
+            if d.day in merged and d.day in editable:
                 merged[d.day] = {**d.model_dump(), "date": merged[d.day]["date"]}
                 changed.append(d.day)
+            else:
+                ignored.append(d.day)
         version = state.get("revision", 0) + 1
         return {
             "itinerary": [merged[k] for k in sorted(merged)],
@@ -255,7 +254,8 @@ class TripPlannerNodes:
             "repair_attempts": state.get("repair_attempts", 0) + (1 if violations else 0),
             "change_log": [*state.get("change_log", []),
                            f"v{version + 1}：{rev.summary}（改了第 {'、'.join(map(str, changed)) or '无'} 天）"],
-            "log": [f"第 {version + 1} 版：{rev.summary}"],
+            "log": [f"第 {version + 1} 版：{rev.summary}"
+                    + (f"（模型还想改第 {'、'.join(map(str, ignored))} 天，不在范围内，已忽略）" if ignored else "")],
         }
 
     # ============================================================ 5. 人审阅 → 理解反馈 → 追问 / 重排
@@ -263,7 +263,7 @@ class TripPlannerNodes:
     def review(self, state: TripState) -> dict:
         warn = ""
         if state.get("violations"):
-            warn = "\n⚠ 自动修复了几次仍有问题，请你来定：\n" + "\n".join(state["violations"])
+            warn = "\n⚠ 自动修复了几次仍有问题，请你来定：\n" + "\n".join(v["text"] for v in state["violations"])
         answer = interrupt({
             "type": "review_itinerary",
             "text": f"行程（第 {state.get('revision', 0) + 1} 版）：\n"
@@ -271,8 +271,10 @@ class TripPlannerNodes:
                     + warn + "\n满意就确认；有变化（比如某天下雨）直接说。",
         })
         fb = (answer.get("feedback") or "").strip()
-        if answer.get("approved") or not fb:
+        if answer.get("approved"):  # 只有明确同意才算同意
             return {"status": "approved", "log": ["用户确认行程"]}
+        if not fb:  # 没同意也没说要改什么：不猜，回到审阅再问一次
+            return {"feedback": "", "log": ["没有收到明确的确认或意见，继续等待审阅"]}
         return {"feedback": fb, "clarifications": [], "log": [f"用户反馈：{fb}"]}
 
     def interpret_feedback(self, state: TripState) -> dict:
@@ -289,18 +291,36 @@ class TripPlannerNodes:
             d.action = "replan"
             d.change_request = d.change_request or state["feedback"] + "；" + "；".join(c["a"] for c in clar)
 
-        # 约束只增不减：同一天同一规则只留一条
+        # 约束只能由用户改：这里是唯一会增删约束的地方，依据只有用户的反馈。
+        # revise_itinerary 没有权限动它，所以模型没法为了"通过校验"悄悄丢掉一条约束。
         days = state["request"]["days"]
-        constraints = list(state.get("constraints", []))
-        keys = {(c["day"], c["rule"]) for c in constraints}
+        old = state.get("constraints", [])
+        lifted_keys = {(c.day, c.rule) for c in d.lifted_constraints}
+        lifted = [c for c in old if (c["day"], c["rule"]) in lifted_keys]
+        constraints = [c for c in old if c not in lifted]
+        added = []
         for c in d.new_constraints:
-            if 1 <= c.day <= days and (c.day, c.rule) not in keys:
+            if 1 <= c.day <= days and (c.day, c.rule) not in {(x["day"], x["rule"]) for x in constraints}:
                 constraints.append(c.model_dump())
-                keys.add((c.day, c.rule))
+                added.append(c.model_dump())
 
-        update = {"decision": d.model_dump(), "constraints": constraints,
-                  "log": [f"判断：{d.action}" + (f"，新增约束 {[c.model_dump() for c in d.new_constraints]}"
-                                                  if d.new_constraints else "")]}
+        if d.action == "replan":
+            d.change_request = d.change_request or state["feedback"]
+            # 定下这次的改动范围：模型列的天 + 当前行程里违反约束的天；一天都没列就当作整体调整
+            scope = {n for n in d.days_to_change if 1 <= n <= days}
+            scope |= {p["day"] for p in state["itinerary"] for c in constraints
+                      if breaks_constraint(p, c, state["guide"])}
+            d.days_to_change = sorted(scope) or list(range(1, days + 1))
+
+        log = f"判断：{d.action}"
+        if d.action == "replan":
+            log += f"，只改第 {'、'.join(map(str, d.days_to_change))} 天"
+        log += "".join(f"，新增约束：第 {c['day']} 天只去室内（{c['reason']}）" for c in added)
+        log += "".join(f"，撤销约束：第 {c['day']} 天只去室内（{c['reason']}）" for c in lifted)
+        update = {"decision": d.model_dump(), "constraints": constraints, "log": [log]}
+        if lifted:
+            update["change_log"] = [*state.get("change_log", []),
+                                    *[f"用户撤销约束：第 {c['day']} 天只去室内（{c['reason']}）" for c in lifted]]
         if d.action == "approve":
             update["status"] = "approved"
         if d.action == "replan":  # 有了新的人工输入，自动修复计数清零

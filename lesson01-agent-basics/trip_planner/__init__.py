@@ -8,7 +8,10 @@
                {"configurable": {"thread_id": "..."}})
 
     # 遇到 interrupt（返回值里有 "__interrupt__"）就把 payload["text"] 给用户看，
-    # 拿到回答后 app.invoke(Command(resume={...}), 同一个 config) 继续。
+    # 拿到回答后 app.invoke(Command(resume={...}), 同一个 config) 继续：
+    #   confirm_booking / review_itinerary → {"approved": True} 或 {"approved": False, "feedback": "..."}
+    #   question                           → {"answer": "..."}
+    # 审阅行程时没有明确 approved 也没写 feedback，会停在原地继续等，不会当成同意。
 
     from trip_planner import mock_api
     mock_api.search_flights("上海", "东京", "2027-01-15")   # 后台盯价格直接调这个

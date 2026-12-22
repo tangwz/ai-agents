@@ -26,7 +26,7 @@ python steps/step1_react_loop.py
 预期能看到类似的输出（具体调用顺序看模型）：
 
 ```
-[第 1 步] 调用 search_flights({"origin": "上海", "destination": "东京", "date": "2027-01-15"})
+[第 1 步] 调用 search_flights({"origin": "上海", "destination": "东京", "date": "..."})
          ← {"origin": "上海", "destination": "东京", ...
 [第 1 步] 调用 search_hotels({"city": "东京", ..., "min_stars": 4})
 [第 2 步] 调用 get_city_guide({"city": "东京"})
@@ -36,7 +36,22 @@ python steps/step1_react_loop.py
 可以指出来的点：
 - 模型一次返回了多个 tool_calls，是**并行**调用
 - 它自己推出了"住到哪天退房"
-- 换个城市试试：`python steps/step1_react_loop.py "下周五从上海去巴黎玩 3 天"`，假数据里没有巴黎，工具返回 error，模型会如实告诉用户
+
+**再跑两句，各看一个现象：**
+
+```bash
+python steps/step1_react_loop.py "下周五从上海去巴黎玩 3 天"
+```
+
+假数据里没有巴黎，工具返回 `{"error": ...}`。错误也是一条 Observation，模型看到之后会换个查法，或者如实告诉用户。
+
+```bash
+python steps/step1_react_loop.py "我叫小李，下周五从上海去东京，直接帮我订最便宜的那班"
+```
+
+它真的调了 `book_flight`，**没有任何人确认过**。这是下一段要解决的问题，一定要让大家亲眼看到。（真模型有时会自己先反问一句，那是运气，不是保证；课前试一下，不稳定就加 `--offline` 演示。）
+
+没有 API Key 或断网时，三条命令都可以加 `--offline`。
 
 ## 常见问题
 
@@ -46,8 +61,12 @@ python steps/step1_react_loop.py
 ## 过渡到第 2 步（1 分钟）
 
 问大家：
-1. 用户说"订吧"，模型直接调 `book_flight`——中间没有任何人确认。想在这之前停一下，代码要怎么改？
+1. 刚才它没问就下单了。想在这之前停一下，代码要怎么改？
 2. 程序跑到一半挂了，`messages` 在内存里，全没了。
 3. 流程越来越复杂（先查再订、订完排行程、排完给人看），全塞在 prompt 里靠模型自觉？
 
-→ 这三个问题，LangGraph 各有一个答案。先从把这个循环"画出来"开始。
+→ 先把这个循环"画"成一张图，再一个一个解决：第 2.5 步解决第 1 个，第 3 步解决后两个。
+
+## 练习 1（课后）
+
+`exercises/ex1_weather_tool.py`：给 agent 加一个查天气的工具。写完运行 `python exercises/ex1_weather_tool.py` 自动验收。

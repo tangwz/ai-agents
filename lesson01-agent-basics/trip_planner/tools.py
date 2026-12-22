@@ -1,6 +1,6 @@
 """给模型用的工具：三类（机票、酒店、攻略），五个函数。
 
-三段代码用的都是这一份 TOOLS：
+几段代码用的都是这一份 TOOLS：
 - 第 1 步手写 ReAct：model.bind_tools(TOOLS)，自己按名字分发调用
 - 第 2 步 LangGraph：ToolNode(TOOLS) 替我们做分发
 - 第 3 步 Trip Planner：节点直接调 mock_api（参数已经确定，不用让模型再"决定"一次）
@@ -89,6 +89,6 @@ def get_city_guide(city: str) -> str:
 TOOLS = [search_flights, book_flight, search_hotels, book_hotel, get_city_guide]
 TOOLS_BY_NAME = {t.name: t for t in TOOLS}
 
-# 有副作用（会下单）的工具。第 1、2 步里模型可以直接调它们，没人拦——
-# 这正是第 3 步要用 interrupt 解决的问题。
+# 有副作用（会下单）的工具。第 1、2 步里模型可以直接调它们，没人拦；
+# 第 2.5 步按这个名单，在执行前用 interrupt 停下来等人确认。
 SIDE_EFFECT_TOOLS = {"book_flight", "book_hotel"}

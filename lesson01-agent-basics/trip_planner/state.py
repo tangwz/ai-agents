@@ -56,11 +56,16 @@ class Itinerary(BaseModel):
 
 
 class Constraint(BaseModel):
-    """硬约束：一旦加上，之后每一版行程都必须满足（只增不减，这是收敛的关键）。"""
+    """硬约束：加上之后每一版行程都必须满足。只有用户能撤销，模型重排时不能悄悄丢掉。"""
 
     day: int
     rule: Literal["indoor_only"] = Field(description="indoor_only = 当天只能安排室内景点")
     reason: str = Field(description="为什么加这条，如 第2天下雨")
+
+
+class LiftedConstraint(BaseModel):
+    day: int
+    rule: Literal["indoor_only"]
 
 
 class FeedbackDecision(BaseModel):
@@ -69,8 +74,10 @@ class FeedbackDecision(BaseModel):
     )
     question: str | None = Field(None, description="action=ask 时要问用户的问题，带 2~3 个选项")
     change_request: str = Field("", description="action=replan 时，对行程要怎么改的明确描述")
-    days_to_change: list[int] = Field(default_factory=list, description="需要改动的天（局部重排）")
+    days_to_change: list[int] = Field(default_factory=list, description="需要改动的天，要列全；没列的天不会被改动")
     new_constraints: list[Constraint] = Field(default_factory=list)
+    lifted_constraints: list[LiftedConstraint] = Field(
+        default_factory=list, description="用户明确说不再需要的已有约束，如 第2天放晴了")
 
 
 class Revision(BaseModel):
@@ -100,8 +107,8 @@ class TripState(TypedDict, total=False):
 
     # ---- 行程与收敛 ----
     itinerary: list[dict]         # [DayPlan, ...]，日期由代码补，不让模型算
-    constraints: list[dict]       # [Constraint, ...]，只增不减
-    violations: list[str]         # 校验器发现的问题
+    constraints: list[dict]       # [Constraint, ...]，只有用户的反馈能增删
+    violations: list[dict]        # 校验器发现的问题 [{"days": [2], "text": "..."}]
     revision: int                 # 已经改了几版（版本号，人改和自动修都算）
     repair_attempts: int          # 距上次人工输入以来，自动修复了几次（收敛上限看它）
     feedback: str                 # 用户最新的一条反馈
@@ -110,7 +117,7 @@ class TripState(TypedDict, total=False):
     change_log: list[str]         # 每一版改了什么
 
     # ---- 结果 ----
-    status: str                   # planning / approved / cancelled
+    status: str                   # planning / approved / cancelled / failed
     summary: str
 
     # 过程日志：并行节点都会写，用 operator.add 合并（追加）而不是覆盖

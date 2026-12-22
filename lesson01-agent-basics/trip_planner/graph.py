@@ -47,7 +47,9 @@ def _after_verify(state: TripState) -> str:
 
 
 def _after_review(state: TripState) -> str:
-    return "finalize" if state.get("status") == "approved" else "interpret_feedback"
+    if state.get("status") == "approved":
+        return "finalize"
+    return "interpret_feedback" if state.get("feedback") else "review"  # 没说清楚就继续等
 
 
 def _after_interpret(state: TripState) -> str:
@@ -84,7 +86,7 @@ def build_trip_planner(llm=None, checkpointer=None, today: date | None = None):
     g.add_edge("draft_itinerary", "verify_itinerary")
     g.add_conditional_edges("verify_itinerary", _after_verify, ["revise_itinerary", "review"])
     g.add_edge("revise_itinerary", "verify_itinerary")
-    g.add_conditional_edges("review", _after_review, ["finalize", "interpret_feedback"])
+    g.add_conditional_edges("review", _after_review, ["finalize", "interpret_feedback", "review"])
     g.add_conditional_edges("interpret_feedback", _after_interpret,
                             ["finalize", "ask_user", "revise_itinerary"])
     g.add_edge("ask_user", "interpret_feedback")

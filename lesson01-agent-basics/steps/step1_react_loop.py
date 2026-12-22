@@ -6,23 +6,25 @@ ReAct = Reason（想）→ Act（调工具）→ Observe（看结果）→ 再�
     模型回复里没有 tool_calls → 干完了，content 就是最终答案
 
 整个 agent 就是下面 react_loop() 里的一个 for 循环。第 2 步会用 LangGraph 把它画成一张图，
-第 3 步在图上加规划、人工确认和断点续跑。
+第 2.5 步在下单前加人工确认，第 3 步再加规划、校验和断点续跑。
 
 运行：
     python steps/step1_react_loop.py
-    python steps/step1_react_loop.py "我 2027-03-06 从北京去成都玩 3 天，四星以上酒店，推荐点景点"
+    python steps/step1_react_loop.py "下周五从上海去巴黎玩 3 天"      # 工具报错时，模型怎么应对
+    python steps/step1_react_loop.py "我叫小李，下周五从上海去东京，直接帮我订最便宜的那班"   # 没人确认就下单
+    加 --offline 不需要 API Key（回答是预设的）
 """
 
 from __future__ import annotations
 
 import json
-import sys
 from datetime import date
 
 from langchain_core.messages import HumanMessage, SystemMessage, ToolMessage
 
-from llm_provider import content_text, get_chat_model
-from trip_planner.tools import TOOLS, TOOLS_BY_NAME
+from demo import demo_date, parse_argv, pick_model
+from llm_provider import content_text
+from trip_planner.tools import TOOLS
 
 SYSTEM_PROMPT = f"""你是旅行助手，可以查航班、查酒店、查攻略，也能下单。
 今天是 {date.today().isoformat()}。
@@ -30,12 +32,12 @@ SYSTEM_PROMPT = f"""你是旅行助手，可以查航班、查酒店、查攻略
 用户没明确说"订"之前，只查询和推荐，不要调用 book_ 开头的工具。
 最后用中文给出简洁的建议。"""
 
-DEFAULT_QUESTION = "我 2027-01-15 从上海去东京玩 3 天，帮我看看航班和四星以上的酒店，再推荐几个景点。"
+DEFAULT_QUESTION = f"我 {demo_date()} 从上海去东京玩 3 天，帮我看看航班和四星以上的酒店，再推荐几个景点。"
 
 
-def react_loop(question: str, llm=None, max_steps: int = 8, verbose: bool = True) -> str:
-    llm = llm or get_chat_model()
-    model = llm.bind_tools(TOOLS)  # 把工具说明（名字、参数 schema、docstring）告诉模型
+def react_loop(question: str, llm, tools=TOOLS, max_steps: int = 8, verbose: bool = True) -> str:
+    model = llm.bind_tools(tools)  # 把工具说明（名字、参数 schema、docstring）告诉模型
+    tools_by_name = {t.name: t for t in tools}
 
     messages = [SystemMessage(SYSTEM_PROMPT), HumanMessage(question)]
 
@@ -52,7 +54,7 @@ def react_loop(question: str, llm=None, max_steps: int = 8, verbose: bool = True
         for call in ai.tool_calls:
             if verbose:
                 print(f"[第 {step} 步] 调用 {call['name']}({json.dumps(call['args'], ensure_ascii=False)})")
-            tool = TOOLS_BY_NAME.get(call["name"])
+            tool = tools_by_name.get(call["name"])
             if tool is None:
                 result = json.dumps({"error": f"没有叫 {call['name']} 的工具"}, ensure_ascii=False)
             else:
@@ -70,7 +72,9 @@ def react_loop(question: str, llm=None, max_steps: int = 8, verbose: bool = True
 
 
 if __name__ == "__main__":
-    question = sys.argv[1] if len(sys.argv) > 1 else DEFAULT_QUESTION
+    offline, question = parse_argv()
+    question = question or DEFAULT_QUESTION
+    model = pick_model(offline)
     print(f"用户：{question}\n")
-    answer = react_loop(question)
+    answer = react_loop(question, model)
     print(f"\n助手：{answer}")
