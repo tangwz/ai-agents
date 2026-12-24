@@ -1,0 +1,48 @@
+{
+  "_note": "假数据：景点描述简化过，仅供课程演示。indoor=true 表示下雨也能去，行程校验靠这个字段判断。",
+  "guides": {
+    "东京": {
+      "tips": ["西瓜卡（Suica）坐地铁最方便", "很多寺庙和公园早上人少", "雨天优先安排博物馆、商场、水族馆"],
+      "spots": [
+        {"spot_id": "tyo-sensoji", "name": "浅草寺 + 仲见世商店街", "area": "浅草", "indoor": false, "hours": 2.5, "tags": ["历史", "拍照"]},
+        {"spot_id": "tyo-skytree", "name": "东京晴空塔", "area": "押上", "indoor": true, "hours": 2, "tags": ["观景", "夜景"]},
+        {"spot_id": "tyo-meiji", "name": "明治神宫", "area": "原宿", "indoor": false, "hours": 1.5, "tags": ["历史", "自然"]},
+        {"spot_id": "tyo-shibuya", "name": "涩谷十字路口 + 涩谷 Sky", "area": "涩谷", "indoor": false, "hours": 2, "tags": ["城市", "拍照"]},
+        {"spot_id": "tyo-teamlab", "name": "teamLab 无界美术馆", "area": "麻布台", "indoor": true, "hours": 3, "tags": ["艺术", "拍照"]},
+        {"spot_id": "tyo-national-museum", "name": "东京国立博物馆", "area": "上野", "indoor": true, "hours": 2.5, "tags": ["历史", "博物馆"]},
+        {"spot_id": "tyo-ueno-park", "name": "上野公园", "area": "上野", "indoor": false, "hours": 1.5, "tags": ["自然", "散步"]},
+        {"spot_id": "tyo-tsukiji", "name": "筑地场外市场", "area": "筑地", "indoor": false, "hours": 1.5, "tags": ["美食"]},
+        {"spot_id": "tyo-akihabara", "name": "秋叶原电器街", "area": "秋叶原", "indoor": true, "hours": 2, "tags": ["动漫", "购物"]},
+        {"spot_id": "tyo-ginza", "name": "银座百货 + 伊东屋", "area": "银座", "indoor": true, "hours": 2.5, "tags": ["购物"]},
+        {"spot_id": "tyo-aquarium", "name": "阳光水族馆（池袋）", "area": "池袋", "indoor": true, "hours": 2, "tags": ["亲子", "动物"]},
+        {"spot_id": "tyo-odaiba", "name": "台场海滨公园", "area": "台场", "indoor": false, "hours": 2, "tags": ["海景", "夜景"]}
+      ]
+    },
+    "大阪": {
+      "tips": ["周游卡（Osaka Amazing Pass）含很多景点门票", "道顿堀晚上更热闹", "环球影城建议工作日去"],
+      "spots": [
+        {"spot_id": "osa-castle", "name": "大阪城公园 + 天守阁", "area": "大阪城", "indoor": false, "hours": 2.5, "tags": ["历史", "拍照"]},
+        {"spot_id": "osa-dotonbori", "name": "道顿堀美食街", "area": "难波", "indoor": false, "hours": 2, "tags": ["美食", "夜景"]},
+        {"spot_id": "osa-usj", "name": "日本环球影城", "area": "大阪湾", "indoor": false, "hours": 8, "tags": ["亲子", "游乐"]},
+        {"spot_id": "osa-kaiyukan", "name": "海游馆", "area": "大阪湾", "indoor": true, "hours": 2.5, "tags": ["亲子", "动物"]},
+        {"spot_id": "osa-umeda-sky", "name": "梅田空中庭园", "area": "梅田", "indoor": true, "hours": 1.5, "tags": ["观景", "夜景"]},
+        {"spot_id": "osa-kuromon", "name": "黑门市场", "area": "日本桥", "indoor": true, "hours": 1.5, "tags": ["美食"]},
+        {"spot_id": "osa-shinsekai", "name": "新世界 + 通天阁", "area": "天王寺", "indoor": false, "hours": 2, "tags": ["城市", "美食"]},
+        {"spot_id": "osa-history-museum", "name": "大阪历史博物馆", "area": "大阪城", "indoor": true, "hours": 2, "tags": ["历史", "博物馆"]}
+      ]
+    },
+    "成都": {
+      "tips": ["熊猫基地要早上去，熊猫上午最活跃", "宽窄巷子和锦里晚上更有气氛", "火锅辣度可以先点微辣"],
+      "spots": [
+        {"spot_id": "ctu-panda", "name": "大熊猫繁育研究基地", "area": "成华区", "indoor": false, "hours": 3, "tags": ["动物", "亲子"]},
+        {"spot_id": "ctu-kuanzhai", "name": "宽窄巷子", "area": "青羊区", "indoor": false, "hours": 2, "tags": ["历史", "美食"]},
+        {"spot_id": "ctu-wuhou", "name": "武侯祠 + 锦里", "area": "武侯区", "indoor": false, "hours": 2.5, "tags": ["历史", "美食"]},
+        {"spot_id": "ctu-museum", "name": "四川博物院", "area": "青羊区", "indoor": true, "hours": 2.5, "tags": ["历史", "博物馆"]},
+        {"spot_id": "ctu-jinsha", "name": "金沙遗址博物馆", "area": "青羊区", "indoor": true, "hours": 2, "tags": ["历史", "博物馆"]},
+        {"spot_id": "ctu-taikoo", "name": "太古里 + IFS", "area": "锦江区", "indoor": true, "hours": 2, "tags": ["购物", "拍照"]},
+        {"spot_id": "ctu-teahouse", "name": "人民公园鹤鸣茶社", "area": "青羊区", "indoor": false, "hours": 1.5, "tags": ["休闲"]},
+        {"spot_id": "ctu-sichuan-opera", "name": "蜀风雅韵川剧变脸", "area": "青羊区", "indoor": true, "hours": 1.5, "tags": ["表演", "夜间"]}
+      ]
+    }
+  }
+}

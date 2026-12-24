@@ -1,0 +1,21 @@
+{
+  "_note": "假数据：酒店名、星级、价格都是编的，仅供课程演示。price_per_night 单位 CNY。",
+  "currency": "CNY",
+  "hotels": [
+    {"hotel_id": "TYO-SHJ-01", "city": "东京", "name": "新宿樱庭酒店", "stars": 4, "area": "新宿", "price_per_night": 980, "rating": 4.5, "tags": ["近地铁", "购物方便"]},
+    {"hotel_id": "TYO-GNZ-02", "city": "东京", "name": "银座丸之内大酒店", "stars": 5, "area": "银座", "price_per_night": 2280, "rating": 4.8, "tags": ["近东京站", "高层景观"]},
+    {"hotel_id": "TYO-ASK-03", "city": "东京", "name": "浅草雷门旅馆", "stars": 3, "area": "浅草", "price_per_night": 560, "rating": 4.2, "tags": ["和风", "性价比"]},
+    {"hotel_id": "TYO-SBY-04", "city": "东京", "name": "涩谷天空酒店", "stars": 4, "area": "涩谷", "price_per_night": 1150, "rating": 4.6, "tags": ["年轻人多", "夜景"]},
+    {"hotel_id": "TYO-UEN-05", "city": "东京", "name": "上野公园商务酒店", "stars": 3, "area": "上野", "price_per_night": 480, "rating": 4.0, "tags": ["去机场方便", "便宜"]},
+
+    {"hotel_id": "OSA-NMB-01", "city": "大阪", "name": "难波心斋桥酒店", "stars": 4, "area": "难波", "price_per_night": 860, "rating": 4.5, "tags": ["美食街", "购物"]},
+    {"hotel_id": "OSA-UMD-02", "city": "大阪", "name": "梅田天际大酒店", "stars": 5, "area": "梅田", "price_per_night": 1880, "rating": 4.7, "tags": ["交通枢纽", "高层"]},
+    {"hotel_id": "OSA-TNJ-03", "city": "大阪", "name": "天王寺青年旅馆", "stars": 2, "area": "天王寺", "price_per_night": 260, "rating": 3.9, "tags": ["背包客", "便宜"]},
+    {"hotel_id": "OSA-BAY-04", "city": "大阪", "name": "大阪湾景酒店", "stars": 4, "area": "大阪湾", "price_per_night": 920, "rating": 4.3, "tags": ["近环球影城", "亲子"]},
+
+    {"hotel_id": "CTU-CXL-01", "city": "成都", "name": "春熙路锦官酒店", "stars": 4, "area": "春熙路", "price_per_night": 520, "rating": 4.6, "tags": ["市中心", "近太古里"]},
+    {"hotel_id": "CTU-KZX-02", "city": "成都", "name": "宽窄巷子院落酒店", "stars": 4, "area": "宽窄巷子", "price_per_night": 610, "rating": 4.7, "tags": ["川西院落", "安静"]},
+    {"hotel_id": "CTU-TFS-03", "city": "成都", "name": "天府广场国际酒店", "stars": 5, "area": "天府广场", "price_per_night": 1180, "rating": 4.8, "tags": ["地铁换乘", "行政酒廊"]},
+    {"hotel_id": "CTU-WHS-04", "city": "成都", "name": "武侯祠青年旅舍", "stars": 2, "area": "武侯祠", "price_per_night": 180, "rating": 4.1, "tags": ["便宜", "近锦里"]}
+  ]
+}
