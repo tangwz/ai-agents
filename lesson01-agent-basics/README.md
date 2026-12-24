@@ -130,6 +130,8 @@ python steps/step3_trip_planner.py --demo-rain
 ```bash
 python steps/step3_trip_planner.py                                   # 交互式，自己输入回答
 python steps/step3_trip_planner.py "我叫小王，下周五从北京去成都玩 3 天，五星酒店"
+python steps/step3_trip_planner.py --price-change 20                 # 演示：你确认之后涨价 20%，图会停下来再问一次
+python steps/step3_trip_planner.py --sold-out                        # 演示：你确认之后航班订完了，回到调研重选
 python steps/step3_trip_planner.py --thread my-trip                  # 指定行程 ID；Ctrl+C 后用同一个 ID 续跑
 python steps/step3_trip_planner.py --thread my-trip --history        # 看这个行程的 checkpoint 历史
 python steps/step3_trip_planner.py --mermaid                         # 打印图结构（贴到 mermaid.live）
@@ -143,7 +145,7 @@ python steps/step3_trip_planner.py --mermaid                         # 打印图
 pytest -q
 ```
 
-用假模型把每一步都跑一遍，包括完整的"下雨 → 反问 → 局部重排 → 自动修复 → 确认"流程，并且每次回答前都重建 app 来模拟进程重启后续跑。`tests/test_convergence.py` 专门让假模型犯错（多改了别的天、排在落地前、丢掉约束……），验证代码拦得住。
+用假模型把每一步都跑一遍，包括完整的"下雨 → 反问 → 局部重排 → 自动修复 → 确认"流程，并且每次回答前都重建 app 来模拟进程重启后续跑。`tests/test_convergence.py` 专门让假模型犯错（多改了别的天、排在落地前、丢掉约束……），验证代码拦得住；`tests/test_booking.py` 测下单这一段：预算、涨价、售罄、超时重试。
 
 ### 练习
 

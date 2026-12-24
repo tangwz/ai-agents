@@ -89,12 +89,16 @@ class Revision(BaseModel):
 
 
 class TripState(TypedDict, total=False):
-    # ---- 输入 ----
+    # 状态里有两类数据，处理方式不同：
+    #   事实（用户说的日期、靠窗、约束）：写进来就不变，只有用户能改
+    #   快照（航班、酒店、价格）：查询那一刻的结果，会过期。排计划可以用旧的，下单前必须重查
+
+    # ---- 输入（事实）----
     user_input: str               # 自然语言需求
     request: dict                 # TripRequest；直接传进来就跳过解析（第二节课从记忆里组装）
     known_preferences: dict       # 已知偏好（第二节课由记忆模块提供），解析时作为默认值
 
-    # ---- 调研结果（三个节点并行写，各写各的字段）----
+    # ---- 调研结果（快照；三个节点并行写，各写各的字段）----
     flight_options: dict          # {"outbound": [...], "return": [...]}
     hotel_options: list[dict]
     guide: dict
@@ -102,7 +106,13 @@ class TripState(TypedDict, total=False):
     # ---- 选择与预订 ----
     selection: dict               # Selection
     selection_feedback: str       # 用户不同意时说的话，重新选的依据
-    selection_rounds: int
+    selection_rounds: int         # 用户否决过几次方案
+    budget_feedback: str          # 超预算时系统自动给出的重选要求
+    budget_retries: int           # 因为超预算自动重选了几次
+    quoted_total: int             # 用户确认时看到的总价，下单前和最新价格对比
+    recheck: str                  # 下单前复核的结果：ok / price / sold_out
+    notice: str                   # 重新找用户确认时，先说清楚为什么又来问
+    price_note: str               # 确认之后价格变了多少，写进最终总结
     bookings: dict                # {"outbound": {...}, "return": {...}, "hotel": {...}}
 
     # ---- 行程与收敛 ----

@@ -53,10 +53,24 @@ def _stable_int(*parts: str) -> int:
     return zlib.crc32("|".join(parts).encode("utf-8"))
 
 
+# 模拟"查完之后市场变了"：真接口的价格和余票随时在变，假数据要手动触发才能演示
+_market: dict = {"price_factor": 1.0, "sold_out": frozenset()}
+
+
+def simulate_market(price_factor: float = 1.0, sold_out: tuple[str, ...] = ()) -> None:
+    """从现在起，所有价格乘以 price_factor，sold_out 里的航班号 / 酒店 ID 查不到也订不了。不传参数 = 恢复原样。"""
+    _market.update(price_factor=price_factor, sold_out=frozenset(sold_out))
+
+
 def _price_on(base_price: int, flight_no: str, day: date) -> int:
     weekend = 1.15 if day.weekday() >= 4 else 1.0  # 周五到周日贵 15%
     wobble = 0.9 + (_stable_int(flight_no, day.isoformat()) % 21) / 100  # 0.90 ~ 1.10
-    return int(round(base_price * weekend * wobble, -1))
+    return int(round(base_price * weekend * wobble * _market["price_factor"], -1))
+
+
+def _hotels() -> list[dict]:
+    return [{**h, "price_per_night": round(h["price_per_night"] * _market["price_factor"])}
+            for h in _load("hotels")["hotels"] if h["hotel_id"] not in _market["sold_out"]]
 
 
 # ---------------------------------------------------------------- 机票
@@ -81,7 +95,7 @@ def search_flights(origin: str, destination: str, date: str) -> dict:
                     "price": _price_on(f["base_price"], f["flight_no"], day),
                     "currency": "CNY",
                 }
-                for f in route["flights"]
+                for f in route["flights"] if f["flight_no"] not in _market["sold_out"]
             ]
             return {"origin": o, "destination": d, "date": day.isoformat(),
                     "flights": sorted(flights, key=lambda x: x["price"])}
@@ -96,7 +110,7 @@ def _find_flight(flight_id: str) -> dict | None:
         return None
     for route in _load("flights")["routes"]:
         for f in route["flights"]:
-            if f["flight_no"] == flight_no:
+            if f["flight_no"] == flight_no and flight_no not in _market["sold_out"]:
                 return {**f, "origin": route["origin"], "destination": route["destination"],
                         "date": day.isoformat(), "price": _price_on(f["base_price"], flight_no, day)}
     return None
@@ -105,7 +119,7 @@ def _find_flight(flight_id: str) -> dict | None:
 def book_flight(flight_id: str, passenger_name: str, seat_preference: str = "any") -> dict:
     flight = _find_flight(flight_id)
     if flight is None:
-        return {"error": f"找不到航班 {flight_id!r}，flight_id 要用 search_flights 返回的值，形如 MU523-2027-01-15"}
+        return {"error": f"找不到航班 {flight_id!r}（不存在或已售罄），flight_id 要用 search_flights 返回的值，形如 MU523-2027-01-15"}
     n = _stable_int(flight_id, passenger_name)
     row = 20 + n % 25
     letter = {"window": "A", "aisle": "C"}.get(seat_preference, "B")
@@ -138,7 +152,7 @@ def search_hotels(city: str, check_in: str, check_out: str, min_stars: int = 0,
     if nights <= 0:
         return {"error": f"退房日期 {check_out} 必须晚于入住日期 {check_in}"}
     c = normalize_city(city)
-    all_in_city = [h for h in _load("hotels")["hotels"] if h["city"] == c]
+    all_in_city = [h for h in _hotels() if h["city"] == c]
     if not all_in_city:
         cities = sorted({h["city"] for h in _load("hotels")["hotels"]})
         return {"error": f"假数据里没有 {c} 的酒店。可用城市：{', '.join(cities)}"}
@@ -153,9 +167,9 @@ def search_hotels(city: str, check_in: str, check_out: str, min_stars: int = 0,
 
 
 def book_hotel(hotel_id: str, check_in: str, check_out: str, guest_name: str) -> dict:
-    hotel = next((h for h in _load("hotels")["hotels"] if h["hotel_id"] == hotel_id), None)
+    hotel = next((h for h in _hotels() if h["hotel_id"] == hotel_id), None)
     if hotel is None:
-        return {"error": f"找不到酒店 {hotel_id!r}，hotel_id 要用 search_hotels 返回的值"}
+        return {"error": f"找不到酒店 {hotel_id!r}（不存在或已满房），hotel_id 要用 search_hotels 返回的值"}
     d_in, d_out = _parse_date(check_in), _parse_date(check_out)
     if d_in is None or d_out is None or (d_out - d_in).days <= 0:
         return {"error": "入住/退房日期不对，请用 YYYY-MM-DD，且退房晚于入住"}

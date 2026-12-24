@@ -10,6 +10,8 @@
     python steps/step3_trip_planner.py                       # 交互式，用默认需求
     python steps/step3_trip_planner.py "我叫小王，下周五从北京去成都玩 3 天"
     python steps/step3_trip_planner.py --demo-rain           # 课堂演示：审阅时说"第二天下雨了"，全自动输入
+    python steps/step3_trip_planner.py --price-change 20     # 演示：你确认之后价格涨了 20%（负数 = 降价）
+    python steps/step3_trip_planner.py --sold-out            # 演示：你确认之后去程航班订完了
     python steps/step3_trip_planner.py --thread trip-xxx     # 接着跑之前中断的行程
     python steps/step3_trip_planner.py --thread trip-xxx --history   # 看这个行程存了哪些 checkpoint
     python steps/step3_trip_planner.py --mermaid             # 打印图结构
@@ -28,7 +30,7 @@ from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.types import Command
 
 from demo import demo_date, pick_model
-from trip_planner import build_trip_planner
+from trip_planner import build_trip_planner, mock_api
 
 CHECKPOINT_DB = Path(__file__).resolve().parent.parent / ".checkpoints" / "trips.sqlite"
 
@@ -81,7 +83,21 @@ def ask_human(payload: dict, scripted: dict | None) -> dict:
     return {"approved": False, "feedback": answer}
 
 
-def run(app, config: dict, first_input, scripted: dict | None) -> None:
+def reply(snapshot, scripted: dict | None, market: dict) -> Command:
+    """问人，把回答包成 resume。market 不为空时，在人确认下单之后让"市场"变一次，模拟等待期间的变化。"""
+    payload = snapshot.interrupts[0].value
+    answer = ask_human(payload, scripted)
+    if market and payload["type"] == "confirm_booking" and answer.get("approved"):
+        flight_no = snapshot.values["selection"]["outbound_flight_id"].partition("-")[0]
+        sold_out = (flight_no,) if market.pop("sold_out", False) else ()
+        factor = 1 + market.pop("price_change", 0) / 100
+        market.clear()  # 只变一次
+        mock_api.simulate_market(factor, sold_out)
+        print(f"（演示：在你确认的这段时间里，{f'{flight_no} 订完了' if sold_out else f'价格变了 {factor - 1:+.0%}'}）")
+    return Command(resume=answer)
+
+
+def run(app, config: dict, first_input, scripted: dict | None, market: dict) -> None:
     inp = first_input
     while True:
         # stream 跑到下一个 interrupt 或者结束为止
@@ -95,8 +111,7 @@ def run(app, config: dict, first_input, scripted: dict | None) -> None:
         snapshot = app.get_state(config)
         if not snapshot.interrupts:  # 没有待回答的问题 = 跑完了
             break
-        answer = ask_human(snapshot.interrupts[0].value, scripted)
-        inp = Command(resume=answer)  # 带着人的回答，从暂停的节点继续
+        inp = reply(snapshot, scripted, market)  # 带着人的回答，从暂停的节点继续
 
     values = snapshot.values
     print("\n" + (values.get("summary") or f"结束，状态：{values.get('status')}"))
@@ -107,6 +122,8 @@ def main() -> None:
     parser.add_argument("request", nargs="?", default=DEFAULT_REQUEST, help="旅行需求（自然语言）")
     parser.add_argument("--thread", help="行程 ID；同一个 ID 可以断点续跑。不传就新建一个")
     parser.add_argument("--demo-rain", action="store_true", help="自动演示：中途说第二天下雨")
+    parser.add_argument("--price-change", type=float, metavar="PCT", help="演示：确认之后价格变化百分之几，如 20 或 -10")
+    parser.add_argument("--sold-out", action="store_true", help="演示：确认之后去程航班订完了")
     parser.add_argument("--offline", action="store_true", help="离线演示，不需要 API Key")
     parser.add_argument("--history", action="store_true", help="列出这个 thread 的 checkpoint")
     parser.add_argument("--mermaid", action="store_true", help="打印图结构（mermaid）")
@@ -135,9 +152,11 @@ def main() -> None:
     print(f"行程 ID：{thread}   （随时 Ctrl+C，之后用 --thread {thread} 接着跑）\n")
     scripted = {k: list(v) for k, v in DEMO_RAIN_ANSWERS.items()} if args.demo_rain else None
 
+    market = {k: v for k, v in [("price_change", args.price_change), ("sold_out", args.sold_out)] if v}
+
     if snapshot.interrupts:
         print("发现这个行程停在等你回答的地方，从断点继续。")
-        first = Command(resume=ask_human(snapshot.interrupts[0].value, scripted))
+        first = reply(snapshot, scripted, market)
     elif snapshot.next:
         print("发现这个行程上次没跑完，从断点继续。")
         first = None  # 传 None = 从最后一个 checkpoint 接着跑
@@ -152,7 +171,7 @@ def main() -> None:
         first = {"user_input": request}
 
     try:
-        run(app, config, first, scripted)
+        run(app, config, first, scripted, market)
     except (KeyboardInterrupt, EOFError):
         print(f"\n\n已暂停。状态都在 checkpoint 里，运行这个命令继续：\n"
               f"  {resume_cmd}")

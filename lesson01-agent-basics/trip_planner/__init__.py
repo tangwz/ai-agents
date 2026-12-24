@@ -11,6 +11,7 @@
     # 拿到回答后 app.invoke(Command(resume={...}), 同一个 config) 继续：
     #   confirm_booking / review_itinerary → {"approved": True} 或 {"approved": False, "feedback": "..."}
     #   question                           → {"answer": "..."}
+    # confirm_booking 可能不止问一次：确认之后涨价太多或订完了，会带着原因再问。
     # 审阅行程时没有明确 approved 也没写 feedback，会停在原地继续等，不会当成同意。
 
     from trip_planner import mock_api

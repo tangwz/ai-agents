@@ -3,7 +3,7 @@
 节点分三类，上课时可以按颜色区分：
 - LLM 节点：parse_request / select_options / draft_itinerary / interpret_feedback / revise_itinerary
   需要"判断"的地方才用模型，并且都用结构化输出，不让模型自由发挥格式。
-- 确定性节点：research_* / book / verify_itinerary / finalize
+- 确定性节点：research_* / check_budget / revalidate / book / verify_itinerary / finalize
   参数已经确定的调用、校验、下单，全用普通代码——更快、更稳、可测试。
 - 人工节点：confirm_booking / review / ask_user
   用 interrupt() 暂停整张图，等人回答后从这里继续。
@@ -20,13 +20,19 @@ from llm_provider import structured
 
 from . import mock_api, prompts
 from .checks import breaks_constraint, check_itinerary, usable_slots
-from .render import budget_warning, render_itinerary, render_selection, render_summary
+from .render import (budget_warning, cheapest_total, render_itinerary, render_selection, render_summary,
+                     selection_total)
 from .state import FeedbackDecision, Itinerary, Revision, Selection, TripRequest, TripState
 
 # ---- 收敛参数 ----
 MAX_AUTO_REPAIRS = 2       # 校验不通过时，最多自动修几次；还不行就带着问题交给人
 MAX_QUESTIONS = 2          # 同一条反馈最多追问几次，避免没完没了地问
 MAX_SELECTION_ROUNDS = 3   # 用户对机票/酒店方案说"不行"最多几轮
+MAX_BUDGET_RETRIES = 1     # 超预算时自动重选几次；还超就如实告诉用户，让人决定
+
+# ---- 确认之后、下单之前价格变了怎么办 ----
+MAX_SILENT_RISE = 0.05     # 涨幅不超过 5%：直接下单，不打扰用户
+MAX_RISE = 0.15            # 5%~15%：照常下单，但要提醒；超过 15%：停下来重新确认
 
 
 def trip_dates(request: dict) -> list[str]:
@@ -118,14 +124,14 @@ class TripPlannerNodes:
                     "summary": f"没法规划：缺少{'、'.join(missing)}。{'；'.join(reasons)}",
                     "log": [f"缺少 {missing}，结束"]}
 
-        fb = state.get("selection_feedback")
+        fb = "；".join(x for x in (state.get("selection_feedback"), state.get("budget_feedback")) if x)
         sel = self._ask_llm(Selection, prompts.SELECT_OPTIONS.format(
             request=_j(state["request"]),
             outbound=_j(fo["outbound"]),
             return_=_j(fo["return"]),
             hotels=_j([{k: h[k] for k in ("hotel_id", "name", "stars", "area", "price_per_night",
                                           "total_price", "rating", "tags")} for h in hotels]),
-            feedback=f"\n用户对上一个方案的意见：{fb}。请据此重新挑选。" if fb else "",
+            feedback=f"\n上一个方案的问题：{fb}。请据此重新挑选。" if fb else "",
         ))
         # 护栏：模型给的 ID 不在候选里（幻觉），就退回到最便宜/评分最高的那个
         fixes = []
@@ -138,32 +144,75 @@ class TripPlannerNodes:
         if sel.hotel_id not in {h["hotel_id"] for h in hotels}:
             sel.hotel_id = hotels[0]["hotel_id"]
             fixes.append("酒店")
-        # 预算也由代码算：提示词里要求了"控制在预算内"，但模型做没做到，得算一遍才知道
-        over = budget_warning({**state, "selection": sel.model_dump()})
         return {
             "selection": sel.model_dump(),
-            "selection_rounds": state.get("selection_rounds", 0) + 1,
             "log": [f"选定 {sel.outbound_flight_id} / {sel.return_flight_id} / {sel.hotel_id}"
-                    + (f"（{'、'.join(fixes)} ID 无效，已换成默认）" if fixes else "")
-                    + (f"（{over}）" if over else "")],
+                    + (f"（{'、'.join(fixes)} ID 无效，已换成默认）" if fixes else "")],
         }
+
+    def check_budget(self, state: TripState) -> dict:
+        """预算由代码算：提示词里要求了"控制在预算内"，但模型做没做到，得算一遍才知道。"""
+        over = budget_warning(state)
+        if not over:
+            return {"budget_feedback": "", "log": [f"预算：合计 ¥{selection_total(state)}，没有超"]}
+        retries = state.get("budget_retries", 0)
+        if cheapest_total(state) > state["request"]["budget_cny"] or retries >= MAX_BUDGET_RETRIES:
+            return {"budget_feedback": "", "log": [f"预算：{over}，交给用户决定"]}
+        return {"budget_feedback": over, "budget_retries": retries + 1, "log": [f"预算：{over}，自动重选"]}
 
     def confirm_booking(self, state: TripState) -> dict:
         # ⚠ 恢复执行时，这个节点会从第一行重新跑一遍，interrupt() 这次直接返回人的回答。
         #   所以 interrupt() 前面不能有副作用（比如下单），下单放在后面单独的 book 节点里。
         answer = interrupt({
             "type": "confirm_booking",
-            "text": "准备下单，方案如下：\n" + render_selection(state) + "\n确认下单吗？",
+            "text": (f"⚠ {state['notice']}\n" if state.get("notice") else "")
+                    + "准备下单，方案如下：\n" + render_selection(state) + "\n确认下单吗？",
         })
-        if answer.get("approved"):
-            return {"selection_feedback": "", "log": ["用户确认下单"]}
+        if answer.get("approved"):  # 记下用户同意的是什么价：同意的是这个价，不是"多少钱都行"
+            return {"selection_feedback": "", "notice": "", "quoted_total": selection_total(state),
+                    "log": ["用户确认下单"]}
         fb = (answer.get("feedback") or "").strip()
         if not fb:
             return {"status": "cancelled", "summary": "用户取消了预订。", "log": ["用户取消"]}
-        if state.get("selection_rounds", 0) >= MAX_SELECTION_ROUNDS:
+        rounds = state.get("selection_rounds", 0) + 1
+        if rounds >= MAX_SELECTION_ROUNDS:
             return {"status": "cancelled", "log": ["换方案次数已达上限，结束"],
                     "summary": f"已经换了 {MAX_SELECTION_ROUNDS} 轮方案仍未确认，先停在这里。"}
-        return {"selection_feedback": fb, "log": [f"用户要求换方案：{fb}"]}
+        return {"selection_feedback": fb, "selection_rounds": rounds, "budget_retries": 0, "notice": "",
+                "log": [f"用户要求换方案：{fb}"]}
+
+    def revalidate(self, state: TripState) -> dict:
+        """下单前重查一遍。价格是快照，用户可能隔了一天才点确认，这时候票价早变了。"""
+        fresh = {**state, **self.research_flights(state), **self.research_hotels(state)}
+        snapshot = {"flight_options": fresh["flight_options"], "hotel_options": fresh["hotel_options"]}
+        sel = state["selection"]
+        gone = [name for name, key, picked, options in [
+            ("去程航班", "flight_id", sel["outbound_flight_id"], fresh["flight_options"]["outbound"]),
+            ("返程航班", "flight_id", sel["return_flight_id"], fresh["flight_options"]["return"]),
+            ("酒店", "hotel_id", sel["hotel_id"], fresh["hotel_options"]),
+        ] if picked not in {o[key] for o in options}]
+        if gone:  # 没票了：回到调研重新来，再找用户确认新方案
+            text = f"你确认的{'、'.join(gone)}刚刚订完了"
+            return {"recheck": "sold_out", "notice": f"{text}，重新选了一个方案", "budget_retries": 0,
+                    "log": [f"复核：{text}，回到调研"]}
+
+        quoted, now = state["quoted_total"], selection_total(fresh)
+        rise = (now - quoted) / quoted
+        change = f"¥{quoted} → ¥{now}（{rise:+.1%}）"
+        budget = state["request"].get("budget_cny")
+        if rise > MAX_RISE or (budget and quoted <= budget < now):
+            why = "超出了预算" if budget and now > budget else "涨得比较多"
+            return {**snapshot, "recheck": "price", "notice": f"你确认之后价格变了：{change}，{why}",
+                    "log": [f"复核：{change}，{why}，重新找用户确认"]}
+        if rise == 0:
+            note, log = "", "价格没变"
+        elif rise < 0:
+            note = log = f"价格降了：{change}，省了 ¥{quoted - now}"
+        elif rise <= MAX_SILENT_RISE:
+            note, log = "", f"{change}，小幅波动，直接下单"
+        else:
+            note = log = f"提醒：确认之后价格涨了 {change}"
+        return {**snapshot, "recheck": "ok", "price_note": note, "log": [f"复核：{log}"]}
 
     def book(self, state: TripState) -> dict:
         req, sel, dates = state["request"], state["selection"], trip_dates(state["request"])
@@ -175,7 +224,10 @@ class TripPlannerNodes:
         }
         errors = [b["error"] for b in bookings.values() if "error" in b]
         if errors:
-            return {"status": "failed", "summary": "下单失败：" + "；".join(errors), "log": errors}
+            done = [b["booking_id"] for b in bookings.values() if "booking_id" in b]
+            return {"status": "failed", "log": errors,
+                    "summary": "下单失败：" + "；".join(errors)
+                               + (f"\n⚠ 这些已经订上了，需要退掉或保留：{'、'.join(done)}" if done else "")}
         return {"bookings": bookings,
                 "log": [f"已下单：{', '.join(b['booking_id'] for b in bookings.values())}"]}
 
@@ -231,6 +283,7 @@ class TripPlannerNodes:
                     or {d["day"] for d in state["itinerary"]})
         rev = self._ask_llm(Revision, prompts.REVISE_ITINERARY.format(
             itinerary=_j(state["itinerary"]),
+            interests="、".join(state["request"]["preferences"]["interests"]) or "不限",
             change_request=decision.get("change_request") or "无（只修复下面的校验问题）",
             days_to_change="、".join(f"第 {d} 天" for d in sorted(editable)),
             schedule=self._schedule_text(state),

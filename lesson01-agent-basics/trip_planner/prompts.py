@@ -61,6 +61,7 @@ REVISE_ITINERARY = """修改行程。只改允许改的天，其它天原样保�
 当前行程：
 {itinerary}
 
+用户兴趣：{interests}
 要改的内容：{change_request}
 只允许改：{days_to_change}（返回其它天会被系统丢弃）
 已订航班和每天可用时段（不能改）：

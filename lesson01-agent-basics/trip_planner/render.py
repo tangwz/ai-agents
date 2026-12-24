@@ -37,13 +37,22 @@ def selection_total(state: dict) -> int:
     return outbound["price"] + back["price"] + hotel["total_price"]
 
 
+def cheapest_total(state: dict) -> int:
+    """当前候选里最便宜的组合要多少钱。预算比它还低，重选多少次都没用。"""
+    fo = state["flight_options"]
+    return (min(f["price"] for f in fo["outbound"]) + min(f["price"] for f in fo["return"])
+            + min(h["total_price"] for h in state["hotel_options"]))
+
+
 def budget_warning(state: dict) -> str:
     """超预算时返回提醒，没超或没说预算返回空字符串。"""
     budget = state["request"].get("budget_cny")
     total = selection_total(state)
     if not budget or total <= budget:
         return ""
-    return f"超出预算 ¥{total - budget}：合计 ¥{total}，预算 ¥{budget}"
+    floor = cheapest_total(state)
+    return (f"超出预算 ¥{total - budget}：合计 ¥{total}，预算 ¥{budget}"
+            + (f"。符合条件的最便宜组合也要 ¥{floor}" if floor > budget else ""))
 
 
 def render_selection(state: dict) -> str:
@@ -80,6 +89,7 @@ def render_summary(state: dict) -> str:
         f"====== {req['origin']} → {req['destination']}，{req['days']} 天（第 {state.get('revision', 0) + 1} 版）======",
         "【预订】",
         render_bookings(state["bookings"]),
+        *([state["price_note"]] if state.get("price_note") else []),
         "【行程】",
         render_itinerary(state["itinerary"], state["guide"], state.get("constraints")),
     ]

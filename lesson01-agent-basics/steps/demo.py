@@ -130,9 +130,18 @@ def _request(prompt: str) -> dict:
 
 
 def _selection(prompt: str) -> dict:
-    return {"outbound_flight_id": re.search(r"MU523-[\d-]{10}", prompt).group(),
-            "return_flight_id": re.search(r"NH919-[\d-]{10}", prompt).group(),
-            "hotel_id": "TYO-SHJ-01", "reason": "去程中午到、返程傍晚走，酒店满足四星且离地铁近"}
+    out, back, hotels = (json.loads(_after(k, prompt)) for k in ("去程候选", "返程候选", "酒店候选"))
+    if "超出预算" in prompt or "便宜" in prompt:
+        return {"outbound_flight_id": min(out, key=lambda f: f["price"])["flight_id"],
+                "return_flight_id": min(back, key=lambda f: f["price"])["flight_id"],
+                "hotel_id": min(hotels, key=lambda h: h["total_price"])["hotel_id"], "reason": "换成最便宜的组合"}
+
+    def prefer(items, key, wanted):  # 首选没有了（比如订完）就用第一个
+        return next((i[key] for i in items if i[key].startswith(wanted)), items[0][key])
+
+    return {"outbound_flight_id": prefer(out, "flight_id", "MU523"),
+            "return_flight_id": prefer(back, "flight_id", "NH919"),
+            "hotel_id": prefer(hotels, "hotel_id", "TYO-SHJ-01"), "reason": "时间合适，酒店满足四星且离地铁近"}
 
 
 def _itinerary(prompt: str) -> dict:
@@ -160,9 +169,13 @@ def _decision(prompt: str) -> dict:
 
 def _revision(prompt: str) -> dict:
     change, broken = _after("要改的内容", prompt), _after("上一版没通过的校验", prompt)
-    if "第 1 天" in broken:
-        return {"updated_days": [_day(1, "浅草与晴空塔", ("下午", "tyo-sensoji"), ("晚上", "tyo-skytree"))],
-                "summary": "浅草寺挪到落地之后的下午"}
+    if "可用时段" in broken:  # 排在了飞机上：把当天的景点按顺序挪进可用时段，放不下的去掉
+        days = {d["day"]: d for d in json.loads(re.search(r"当前行程：\n(.*)", prompt).group(1))}
+        fixed = []
+        for n in sorted({int(x) for x in re.findall(r"第 (\d) 天\S{2}去不了", broken)}):
+            slots = [s for s in _after(f"- 第 {n} 天可用时段", prompt).split("、") if s in ("上午", "下午", "晚上")]
+            fixed.append(_day(n, days[n]["theme"], *zip(slots, (a["spot_id"] for a in days[n]["activities"]))))
+        return {"updated_days": fixed, "summary": "按航班时间调整了活动时段"}
     if "只去室内" in broken:
         return {"updated_days": [_day(2, "雨天看展", ("上午", "tyo-national-museum"), ("下午", "tyo-teamlab"))],
                 "summary": "把上野公园换成国立博物馆"}
